@@ -51,20 +51,10 @@ func handleResumableHead(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	state, err := readUploadMetadata(meta)
-	if err != nil && !os.IsNotExist(err) {
-		http.Error(w, "invalid upload metadata", http.StatusConflict)
-		return
-	}
-	if os.IsNotExist(err) {
-		if _, statErr := os.Stat(part); statErr == nil {
-			_ = os.Remove(part)
-		}
+	if err != nil || state.ID != id || state.Length != length {
+		// Any other incomplete upload is replaced by this one's first chunk.
 		setUploadState(w, 0, length, false)
 		w.WriteHeader(http.StatusOK)
-		return
-	}
-	if state.ID != id || state.Length != length {
-		http.Error(w, "another upload is incomplete for this path", http.StatusConflict)
 		return
 	}
 	offset := int64(0)
@@ -123,24 +113,20 @@ func handleResumablePut(w http.ResponseWriter, r *http.Request) {
 	}
 	part, meta := uploadPaths(fpath)
 	state, err := readUploadMetadata(meta)
-	if os.IsNotExist(err) {
+	if err != nil || state.ID != id || state.Length != length {
 		if offset != 0 {
 			setUploadState(w, 0, length, false)
 			http.Error(w, "upload offset conflict", http.StatusConflict)
+			return
+		}
+		if err := discardUpload(fpath); err != nil {
+			http.Error(w, "discarding incomplete upload failed", http.StatusInternalServerError)
 			return
 		}
 		if err := writeUploadMetadata(meta, uploadMetadata{ID: id, Length: length}); err != nil {
 			http.Error(w, "creating upload metadata failed", http.StatusInternalServerError)
 			return
 		}
-		state = uploadMetadata{ID: id, Length: length}
-	} else if err != nil {
-		http.Error(w, "invalid upload metadata", http.StatusConflict)
-		return
-	}
-	if state.ID != id || state.Length != length {
-		http.Error(w, "another upload is incomplete for this path", http.StatusConflict)
-		return
 	}
 	current := int64(0)
 	if info, err := os.Stat(part); err == nil {
@@ -252,6 +238,17 @@ func lockPath(path string) func() {
 		}
 		pathLocksMu.Unlock()
 	}
+}
+
+// discardUpload removes the incomplete upload for target, if any.
+func discardUpload(target string) error {
+	part, meta := uploadPaths(target)
+	for _, path := range []string{part, meta} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 func uploadPaths(target string) (string, string) {

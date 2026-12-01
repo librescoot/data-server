@@ -342,6 +342,48 @@ func TestServerHeader(t *testing.T) {
 	checkServerHeader(t, rr)
 }
 
+func interruptUpload(t *testing.T, urlPath string, content []byte) {
+	t.Helper()
+	digest := sha256.Sum256(content)
+	req := httptest.NewRequest(http.MethodPut, urlPath, bytes.NewReader(content[:len(content)/2]))
+	req.ContentLength = int64(len(content))
+	req.Header.Set(client.HeaderUploadID, hex.EncodeToString(digest[:]))
+	req.Header.Set(client.HeaderUploadLength, strconv.Itoa(len(content)))
+	req.Header.Set(client.HeaderUploadOffset, "0")
+	rr := httptest.NewRecorder()
+	handle(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("interrupted PUT: want 400, got %d", rr.Code)
+	}
+}
+
+func TestDifferentUploadReplacesIncompleteUpload(t *testing.T) {
+	dir := t.TempDir()
+	dataDir = dir
+	interruptUpload(t, "/image.bin", []byte("abandoned upload content"))
+
+	content := []byte("replacement upload with different content")
+	source := filepath.Join(t.TempDir(), "image.bin")
+	if err := os.WriteFile(source, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(handle))
+	defer server.Close()
+	if err := client.UploadFile(context.Background(), server.URL+"/image.bin", source, client.Options{ChunkSize: 10, MaxRetries: 1}); err != nil {
+		t.Fatalf("UploadFile: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "image.bin"))
+	if err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("content = %q, err=%v", got, err)
+	}
+	part, meta := uploadPaths(filepath.Join(dir, "image.bin"))
+	for _, path := range []string{part, meta} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s left behind: %v", path, err)
+		}
+	}
+}
+
 func TestResumableHeadDoesNotWaitForOtherPaths(t *testing.T) {
 	dir := t.TempDir()
 	dataDir = dir
