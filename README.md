@@ -110,7 +110,7 @@ allows all supported file operations.
 - Both standalone and packaged listeners restrict ingress to the trusted interface names above. The packaged service also limits destination addresses to the stable board service IP, so routed VPN clients use that address rather than the VPN IP. Keep the MDB firewall enabled as an additional boundary; this service restriction does not depend on it. Use `-addr 127.0.0.1:8080` when remote access is unnecessary.
 - Treat uploaded content as untrusted. The service does not validate file type, content, or size, and a client can consume available storage.
 - Restrict filesystem permissions and review the configured base directory before enabling write access. Its contents may include credentials, diagnostic data, or files consumed by other services.
-- Atomic replacement protects a completed upload from partial target writes. Resumable uploads retain their verified offset across client disconnects; partial files are not visible at the requested target path.
+- Atomic replacement protects a completed upload from partial target writes. Resumable uploads retain their verified offset across client disconnects; partial files are not visible at the requested target path. Requests for the same path are serialized; requests for different paths run independently.
 
 ## License
 

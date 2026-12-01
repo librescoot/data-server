@@ -341,3 +341,28 @@ func TestServerHeader(t *testing.T) {
 	}
 	checkServerHeader(t, rr)
 }
+
+func TestResumableHeadDoesNotWaitForOtherPaths(t *testing.T) {
+	dir := t.TempDir()
+	dataDir = dir
+	unlock := lockPath(filepath.Join(dir, "busy.bin"))
+	defer unlock()
+
+	done := make(chan int)
+	go func() {
+		req := httptest.NewRequest(http.MethodHead, "/idle.bin", nil)
+		req.Header.Set(client.HeaderUploadID, strings.Repeat("0", 64))
+		req.Header.Set(client.HeaderUploadLength, "1")
+		rr := httptest.NewRecorder()
+		handle(rr, req)
+		done <- rr.Code
+	}()
+	select {
+	case code := <-done:
+		if code != http.StatusOK {
+			t.Fatalf("HEAD: want 200, got %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("HEAD on another path blocked behind a held path lock")
+	}
+}

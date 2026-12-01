@@ -17,7 +17,15 @@ import (
 
 const maxUploadChunk = 8 << 20
 
-var resumableUploadMu sync.Mutex
+type pathLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+var (
+	pathLocksMu sync.Mutex
+	pathLocks   = map[string]*pathLock{}
+)
 
 type uploadMetadata struct {
 	ID     string `json:"id"`
@@ -29,8 +37,8 @@ func handleResumableHead(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	resumableUploadMu.Lock()
-	defer resumableUploadMu.Unlock()
+	unlock := lockPath(fpath)
+	defer unlock()
 
 	part, meta := uploadPaths(fpath)
 	if _, err := os.Stat(part); os.IsNotExist(err) {
@@ -107,8 +115,8 @@ func handleResumablePut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resumableUploadMu.Lock()
-	defer resumableUploadMu.Unlock()
+	unlock := lockPath(fpath)
+	defer unlock()
 	if err := os.MkdirAll(filepath.Dir(fpath), 0o755); err != nil {
 		http.Error(w, "mkdir failed", http.StatusInternalServerError)
 		return
@@ -220,6 +228,29 @@ func setUploadState(w http.ResponseWriter, offset, length int64, complete bool) 
 	w.Header().Set(client.HeaderUploadLength, strconv.FormatInt(length, 10))
 	if complete {
 		w.Header().Set(client.HeaderUploadComplete, "true")
+	}
+}
+
+// lockPath serializes requests for one target path. Paths come from safePath
+// and are already cleaned.
+func lockPath(path string) func() {
+	pathLocksMu.Lock()
+	l := pathLocks[path]
+	if l == nil {
+		l = &pathLock{}
+		pathLocks[path] = l
+	}
+	l.refs++
+	pathLocksMu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		pathLocksMu.Lock()
+		l.refs--
+		if l.refs == 0 {
+			delete(pathLocks, path)
+		}
+		pathLocksMu.Unlock()
 	}
 }
 
