@@ -384,6 +384,25 @@ func TestDifferentUploadReplacesIncompleteUpload(t *testing.T) {
 	}
 }
 
+func TestDeleteClearsIncompleteUpload(t *testing.T) {
+	dir := t.TempDir()
+	dataDir = dir
+	interruptUpload(t, "/image.bin", []byte("abandoned upload content"))
+
+	req := httptest.NewRequest(http.MethodDelete, "/image.bin", nil)
+	rr := httptest.NewRecorder()
+	handle(rr, req)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("want 204, got %d", rr.Code)
+	}
+	part, meta := uploadPaths(filepath.Join(dir, "image.bin"))
+	for _, path := range []string{part, meta} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s left behind: %v", path, err)
+		}
+	}
+}
+
 func TestResumableHeadDoesNotWaitForOtherPaths(t *testing.T) {
 	dir := t.TempDir()
 	dataDir = dir

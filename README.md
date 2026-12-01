@@ -27,9 +27,9 @@ The handler accepts the following methods:
 | `PUT`, `POST`, or `PATCH /path` | Replaces the target file with the request body; creates missing parent directories. | `200 OK` |
 | `HEAD /path` with `X-Librescoot-Upload-ID` and `X-Librescoot-Upload-Length` | Returns the durable resumable-upload offset. The ID is the lowercase SHA-256 of the complete file. | `200 OK` with `X-Librescoot-Upload-Offset` |
 | `PUT /path` with the upload ID, length, and current offset headers | Appends one chunk, resumes at the server's durable offset, verifies the full SHA-256, then atomically replaces the target. Chunks are limited to 8 MiB. A first chunk (offset 0) with a different upload ID or length discards any incomplete upload for that path. | `308 Resume Incomplete` or `201 Created` |
-| `DELETE /path` | Removes the target path. | `204 No Content` |
+| `DELETE /path` | Removes the target path and any incomplete resumable upload for it. | `204 No Content` |
 
-Unsupported methods return `405 Method Not Allowed`. Uploading to or deleting `/` returns `400 Bad Request`; deleting a missing path returns `404 Not Found`. Write and delete paths are joined under the configured base directory and reject paths outside it.
+Unsupported methods return `405 Method Not Allowed`. Uploading to or deleting `/` returns `400 Bad Request`; deleting a path with neither a file nor an incomplete upload returns `404 Not Found`. Write and delete paths are joined under the configured base directory and reject paths outside it.
 
 There is no Redis/Valkey interface. Go upload clients should use `client.UploadFile`; it resumes transfers against this protocol and uses one full-file `PUT` only when talking to an older server without resumable-upload headers.
 

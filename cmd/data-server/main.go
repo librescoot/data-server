@@ -176,7 +176,15 @@ func handleDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid path", http.StatusBadRequest)
 		return
 	}
-	if err := os.Remove(fpath); err != nil {
+	unlock := lockPath(fpath)
+	defer unlock()
+	part, _ := uploadPaths(fpath)
+	_, partErr := os.Stat(part)
+	if err := discardUpload(fpath); err != nil {
+		http.Error(w, "delete failed", http.StatusInternalServerError)
+		return
+	}
+	if err := os.Remove(fpath); err != nil && !(os.IsNotExist(err) && partErr == nil) {
 		if os.IsNotExist(err) {
 			http.NotFound(w, r)
 		} else {
